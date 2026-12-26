@@ -1460,3 +1460,496 @@ async function tryAutoReengage({ gameId, tabId, source = 'fallback_cleared' }) {
       if (!game || game.demo || game.status !== 'action_required' || game.claimTabId !== tabId) return {};
       if (Boolean(settings.demoMode)) return {};
       if (!platforms[game.platform]?.enabled) return {};
+      const effectiveTrigger = game.claimTrigger === 'auto' ? 'auto' : 'manual';
+      if (effectiveTrigger === 'auto' && !settings.autoClaim) return {};
+      if ((Number(game.claimReengageCount) || 0) >= MAX_REENGAGE) return {};
+      const now = Date.now();
+      const active = {
+        gameId: game.id,
+        platform: game.platform,
+        tabId,
+        trigger: effectiveTrigger,
+        startedAt: now,
+        timeoutAt: now + CLAIM_TIMING.flowWatchdogMs + 6000,
+        demo: false,
+        injectedAt: 0,
+        reengageCount: 0,
+      };
+      game.status = 'claiming';
+      game.actionReason = null;
+      game.claimError = '';
+      game.claimTabId = tabId;
+      game.claimTrigger = effectiveTrigger;
+      game.claimReengageCount = (Number(game.claimReengageCount) || 0) + 1;
+      game.updatedAt = now;
+      queue.active = active;
+      queue.nextRunAt = 0;
+      job = {
+        gameId: game.id,
+        platform: game.platform,
+        title: game.title,
+        claimUrl: game.claimUrl || game.storeUrl,
+        trigger: effectiveTrigger,
+        demo: false,
+        startedAt: now,
+        tabId,
+        existingTabId: null,
+      };
+      return { games, claimQueue: queue };
+    });
+  });
+
+  if (!job) return { ok: false, code: 'not_waiting' };
+  broadcast('claim_resumed', {
+    gameId: job.gameId,
+    platform: job.platform,
+    tabId,
+    trigger: job.trigger,
+    source,
+    auto: job.trigger === 'auto',
+  });
+  await armFromState();
+  void attachExistingActive(job, tabId).catch(() => {});
+  return { ok: true, gameId: job.gameId, trigger: job.trigger };
+}
+
+export async function handleFallbackCleared(payload, sender) {
+  const tabId = sender?.tab?.id;
+  const gameId = payload && typeof payload.gameId === 'string' ? payload.gameId : '';
+  if (!Number.isInteger(tabId) || !gameId) return { ok: false };
+  return tryAutoReengage({ gameId, tabId, source: 'fallback_cleared' });
+}
+
+// ---------------------------------------------------------------------------
+// Tab lifecycle
+// ---------------------------------------------------------------------------
+
+export async function handleTabRemoved(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  let closedInfo = null;
+  let changed = false;
+
+  await withLock(async () => {
+    await transaction((data) => {
+      const settings = sanitizeSettings(data.settings);
+      const queue = sanitizeClaimQueue(data.claimQueue);
+      const games = cloneGames(data.games);
+      const now = Date.now();
+      let localChanged = false;
+
+      if (queue.active && queue.active.tabId === tabId) {
+        const active = queue.active;
+        const game = findGame(games, active.gameId);
+        if (game && game.status === 'claiming') {
+          resetToAvailable(game, now);
+          localChanged = true;
+        }
+        queue.active = null;
+        queue.lastRunAt = now;
+        queue.pending = settings.autoClaim ? queue.pending : [];
+        // The page had to be loaded again; do not make the next item inherit a
+        // short timer from before this tab was closed.
+        queue.nextRunAt = queue.pending.length && settings.autoClaim ? now + randomDelay(settings, settings.demoMode) : 0;
+        closedInfo = {
+          gameId: active.gameId,
+          platform: active.platform,
+          title: game?.title || 'Game',
+          trigger: active.trigger,
+          demo: Boolean(active.demo),
+        };
+        localChanged = true;
+      }
+
+      for (const game of games) {
+        if (game && game.claimTabId === tabId) {
+          game.claimTabId = null;
+          localChanged = true;
+        }
+      }
+
+      if (!localChanged) return {};
+      changed = true;
+      return { games, claimQueue: queue };
+    });
+  });
+
+  if (changed) {
+    if (closedInfo && !closedInfo.demo) {
+      broadcast('claim_tab_closed', closedInfo);
+    }
+    await armFromState();
+  }
+}
+
+export async function handleTabUpdated(tabId, changeInfo, tab) {
+  if (!Number.isInteger(tabId)) return;
+  if (changeInfo && changeInfo.status !== 'complete') return;
+  if (!tab || tab.status !== 'complete') return;
+  const url = tab.url || '';
+  if (!url || url === 'about:blank') return;
+  const now = Date.now();
+
+  // 1) Is this a navigation inside the currently active claim tab?
+  let activeNav = null;
+  await withLock(async () => {
+    await transaction((data) => {
+      const queue = sanitizeClaimQueue(data.claimQueue);
+      const active = queue.active;
+      if (!active || active.demo || active.tabId !== tabId) return {};
+      // injectedAt === 0 means initial loading / we are already re-injecting.
+      if (!(Number(active.injectedAt) > 0)) return {};
+      const games = cloneGames(data.games);
+      const game = findGame(games, active.gameId);
+      if (active.reengageCount >= 4) {
+        // Too many redirects: stop safely in the tab.
+        const normalizedReason = 'unknown_error';
+        const msg = 'The storefront redirected too many times before the claim could finish. Check the tab and resume manually.';
+        if (game) {
+          game.status = 'action_required';
+          game.actionReason = normalizedReason;
+          game.claimError = msg;
+          game.claimTabId = tabId;
+          game.claimTrigger = active.trigger;
+          game.lastProgress = null;
+          game.updatedAt = now;
+        }
+        queue.active = null;
+        queue.lastRunAt = now;
+        queue.pending = settingsAutoClaim(data) ? queue.pending : [];
+        queue.nextRunAt = queue.pending.length && settingsAutoClaim(data) ? now + randomDelay(sanitizeSettings(data.settings), !!sanitizeSettings(data.settings).demoMode) : 0;
+        activeNav = {
+          mode: 'fallback',
+          info: {
+            gameId: active.gameId,
+            platform: active.platform,
+            title: game?.title || 'Game',
+            reason: normalizedReason,
+            message: msg,
+            tabId,
+            trigger: active.trigger,
+          },
+        };
+        return { ...(game ? { games } : {}), claimQueue: queue };
+      }
+      active.injectedAt = 0;
+      active.tabId = tabId;
+      active.reengageCount = (Number(active.reengageCount) || 0) + 1;
+      active.timeoutAt = now + CLAIM_TIMING.flowWatchdogMs;
+      queue.active = active;
+      if (game) {
+        game.lastProgress = {
+          step: 'resuming',
+          message: 'The storefront page changed. Checking the new page…',
+          at: now,
+        };
+      }
+      activeNav = {
+        mode: 'navigate',
+        job: makeJob(active, game),
+        trigger: active.trigger,
+      };
+      return { ...(game ? { games } : {}), claimQueue: queue };
+    });
+  });
+
+  if (activeNav) {
+    if (activeNav.mode === 'fallback') {
+      broadcast('claim_action_required', activeNav.info);
+      await focusTab(tabId);
+      await armFromState();
+      return;
+    }
+    const job = activeNav.job;
+    await armFromState();
+    if (!isAllowedClaimUrl(job.platform, url)) {
+      const reason = classifyNonAllowedUrl(url);
+      await fallbackActive(job, reason, nonAllowedMessage(reason, url), { focus: true });
+      return;
+    }
+    const missing = await missingOptionalOrigins(job.platform);
+    if (missing.length) {
+      if (job.trigger === 'auto') {
+        await fallbackActive(job, 'permission_required', reasonMessage('permission_required'), { focus: true });
+      } else {
+        await resetManualAvailable(job, 'permission_required', reasonMessage('permission_required'), {
+          focus: true,
+          origins: missing,
+        });
+      }
+      return;
+    }
+    await runInjection(job, tab);
+    return;
+  }
+
+  // 2) A fallback tab (action_required) navigated — for example the user just
+  //    finished signing in and the storefront redirected back to the game page.
+  //    If it is now a valid storefront page, a bounded auto-recheck may resume.
+  if (!isAllowedClaimUrlByAny(url)) return;
+  const snapshot = await getFullState();
+  const game = snapshot.games.find((g) => g && g.claimTabId === tabId);
+  if (!game || game.demo || game.status !== 'action_required' || snapshot.claimQueue.active) return;
+  const allowedReasons = new Set([
+    'login_required',
+    'two_factor_required',
+    'captcha_required',
+    'age_gate',
+    'external_page',
+    'permission_required',
+  ]);
+  if (!allowedReasons.has(game.actionReason)) return;
+  if (!isAllowedClaimUrl(game.platform, url)) return;
+  await tryAutoReengage({ gameId: game.id, tabId, source: 'tab_navigation' });
+}
+
+function settingsAutoClaim(data) {
+  return sanitizeSettings(data.settings).autoClaim;
+}
+
+function isAllowedClaimUrlByAny(url) {
+  return PLATFORM_IDS.some((id) => isAllowedClaimUrl(id, url));
+}
+
+// ---------------------------------------------------------------------------
+// Alarm, skip / restore, recovery
+// ---------------------------------------------------------------------------
+
+export async function handleClaimAlarm() {
+  const state = await getFullState();
+  const active = state.claimQueue.active;
+  if (active && !active.demo) {
+    const game = state.games.find((g) => g && g.id === active.gameId);
+    const job = makeJob(active, game);
+    if (active.timeoutAt && Date.now() >= active.timeoutAt - 100) {
+      await fallbackActive(
+        job,
+        'unknown_error',
+        'The claim timed out before the storefront finished. Check the tab, then choose Recheck & resume.',
+        { focus: true },
+      );
+      return;
+    }
+    await armFromState();
+    return;
+  }
+  if (!active) {
+    await processQueue();
+    await armFromState();
+  }
+}
+
+export async function skipGame(gameId) {
+  if (typeof gameId !== 'string' || !gameId) {
+    return { ok: false, error: 'invalid_request', message: 'Missing game id.' };
+  }
+  let error = null;
+  let skipped = null;
+  let tabToClose = null;
+
+  await withLock(async () => {
+    await transaction((data) => {
+      const settings = sanitizeSettings(data.settings);
+      const queue = sanitizeClaimQueue(data.claimQueue);
+      const games = cloneGames(data.games);
+      const game = findGame(games, gameId);
+      if (!game) {
+        error = { ok: false, error: 'not_found', message: 'Game not found in your library.' };
+        return {};
+      }
+      if (game.status === 'claimed') {
+        error = { ok: false, error: 'already_claimed', message: 'Claimed games cannot be skipped.' };
+        return {};
+      }
+      if (game.status === 'claiming' || (queue.active && queue.active.gameId === gameId)) {
+        error = { ok: false, error: 'claim_in_progress', message: 'Wait for the active claim to finish before skipping.' };
+        return {};
+      }
+      if (!queue.active && queue.pending.some((p) => p.gameId === gameId)) {
+        queue.pending = queue.pending.filter((p) => p.gameId !== gameId);
+        if (!queue.pending.length) queue.nextRunAt = 0;
+      }
+      const now = Date.now();
+      if (Number.isInteger(game.claimTabId)) tabToClose = game.claimTabId;
+      game.status = 'skipped';
+      game.skippedAt = now;
+      game.updatedAt = now;
+      clearClaimFields(game);
+      game.claimTabId = null;
+      skipped = { gameId: game.id, platform: game.platform, title: game.title, demo: Boolean(game.demo) };
+      return { games, claimQueue: queue };
+    });
+  });
+
+  if (error) return error;
+  if (tabToClose != null) await closeTab(tabToClose);
+  broadcast('game_skipped', skipped);
+  await armFromState();
+  return { ok: true, ...skipped };
+}
+
+export async function restoreGame(gameId) {
+  if (typeof gameId !== 'string' || !gameId) {
+    return { ok: false, error: 'invalid_request', message: 'Missing game id.' };
+  }
+  let error = null;
+  let restored = null;
+  let tabToClose = null;
+
+  await withLock(async () => {
+    await transaction((data) => {
+      const queue = sanitizeClaimQueue(data.claimQueue);
+      const games = cloneGames(data.games);
+      const game = findGame(games, gameId);
+      if (!game) {
+        error = { ok: false, error: 'not_found', message: 'Game not found in your library.' };
+        return {};
+      }
+      if (game.status !== 'skipped' && game.status !== 'action_required') {
+        error = { ok: false, error: 'invalid_state', message: 'Only skipped or action-required games can be restored.' };
+        return {};
+      }
+      if ((queue.active && queue.active.gameId === gameId) || game.status === 'claiming') {
+        error = { ok: false, error: 'claim_in_progress', message: 'Wait for the active claim to finish first.' };
+        return {};
+      }
+      const now = Date.now();
+      if (Number.isInteger(game.claimTabId)) tabToClose = game.claimTabId;
+      resetToAvailable(game, now);
+      game.skippedAt = null;
+      restored = { gameId: game.id, platform: game.platform, title: game.title, demo: Boolean(game.demo) };
+      return { games, claimQueue: queue };
+    });
+  });
+
+  if (error) return error;
+  if (tabToClose != null) await closeTab(tabToClose);
+  broadcast('game_restored', restored);
+  await armFromState();
+  return { ok: true, ...restored };
+}
+
+async function recoverClaims() {
+  let attachJob = null;
+  let attachTabId = null;
+
+  await withLock(async () => {
+    await transaction((data) => {
+      const settings = sanitizeSettings(data.settings);
+      const queue = sanitizeClaimQueue(data.claimQueue);
+      const games = cloneGames(data.games);
+      const now = Date.now();
+      let changed = false;
+
+      // Release orphaned `claiming` cards (no active queue placeholder).
+      for (const game of games) {
+        if (game && game.status === 'claiming' && (!queue.active || queue.active.gameId !== game.id)) {
+          resetToAvailable(game, now);
+          changed = true;
+        }
+      }
+
+      if (!queue.active) {
+        if (queue.pending.length && settings.autoClaim && (!queue.nextRunAt || queue.nextRunAt <= 0)) {
+          queue.nextRunAt = now + randomDelay(settings, settings.demoMode);
+          changed = true;
+        }
+        if (!queue.pending.length && queue.nextRunAt) {
+          queue.nextRunAt = 0;
+          changed = true;
+        }
+        return changed ? { games, claimQueue: queue } : {};
+      }
+
+      const active = queue.active;
+      const game = findGame(games, active.gameId);
+
+      if (active.demo) {
+        // A demo timer cannot survive a worker restart. Release the placeholder
+        // and let the queue continue normally.
+        if (game && game.status === 'claiming') resetToAvailable(game, now);
+        queue.active = null;
+        queue.nextRunAt = queue.pending.length && settings.autoClaim ? now + randomDelay(settings, settings.demoMode) : 0;
+        return { games, claimQueue: queue };
+      }
+
+      if (!Number.isInteger(active.tabId) || !active.startedAt) {
+        if (game && game.status === 'claiming') resetToAvailable(game, now);
+        queue.active = null;
+        queue.nextRunAt = queue.pending.length && settings.autoClaim ? now + randomDelay(settings, settings.demoMode) : 0;
+        return { games, claimQueue: queue };
+      }
+
+      // If the persisted watchdog has already expired, the normal alarm path
+      // will turn it into action_required; keep it active for now so we can
+      // classify the tab state below. We synchronously check the tab outside
+      // this transaction.
+      attachJob = {
+        gameId: active.gameId,
+        platform: active.platform,
+        title: game?.title || 'Game',
+        claimUrl: game?.claimUrl || game?.storeUrl || '',
+        trigger: active.trigger || 'auto',
+        demo: false,
+        startedAt: active.startedAt,
+        tabId: active.tabId,
+        existingTabId: null,
+        alreadyInjected: Number(active.injectedAt) > 0,
+        timeoutAt: Number(active.timeoutAt) || 0,
+      };
+      attachTabId = active.tabId;
+      return changed ? { games, claimQueue: queue } : {};
+    });
+  });
+
+  if (attachJob) {
+    const job = attachJob;
+    let tab = null;
+    try {
+      tab = await chrome.tabs.get(attachTabId);
+    } catch {
+      tab = null;
+    }
+    if (!tab) {
+      await handleTabRemoved(attachTabId);
+    } else if (job.alreadyInjected) {
+      if (job.timeoutAt && Date.now() >= job.timeoutAt - 100) {
+        await fallbackActive(
+          job,
+          'unknown_error',
+          'The claim timed out before the storefront finished. Check the tab, then choose Recheck & resume.',
+          { focus: true },
+        );
+      } else {
+        // The content script may still be running in the tab; keep watching it.
+        await armFromState();
+      }
+    } else {
+      await armFromState();
+      void attachExistingActive(job, attachTabId).catch(() => {});
+    }
+  } else {
+    await armFromState();
+  }
+}
+
+/**
+ * Called once after the storage schema is initialized. Recovers any queue or
+ * claiming placeholders left behind by a suspended service worker.
+ */
+export function ensureClaimManagerReady() {
+  if (!readyPromise) {
+    readyPromise = recoverClaims().catch((error) => {
+      readyPromise = null;
+      throw error;
+    });
+  }
+  return readyPromise;
+}
+
+// Exported for targeted tests of the pure ordering/message helpers.
+export const __test__ = {
+  randomDelay,
+  classifyNonAllowedUrl,
+  missingOptionalOrigins,
+  getClaimOriginsForTest: (platform) => getOptionalOrigins(platform),
+};
