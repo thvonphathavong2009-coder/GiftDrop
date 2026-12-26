@@ -1017,3 +1017,963 @@ function settingsIslandHtml() {
     if (!hostText) hostText = hostsFromOrigins(meta.optionalOrigins || []);
     return `
       <div class="origin-row">
+        <span class="origin-icon" style="--p-color: ${esc(meta.brandColor)}; --p-rgb: ${esc(meta.brandRgb)}; ${logoStyle(id)}" aria-hidden="true"><span class="logo-mask"></span></span>
+        <div class="origin-meta">
+          <span class="origin-name">${esc(meta.name)}</span>
+          <span class="origin-hosts" title="${esc(hostText)}">${esc(hostText || 'No extra site access needed')}</span>
+        </div>
+        <span class="${stateClass}">${esc(stateLabel)}</span>
+        ${action}
+      </div>`;
+  }).join('');
+
+  const prefRow = (key, label, desc, checked, { tag = '', disabled = false, extra = '' } = {}) => `
+    <div class="pref-row">
+      <div class="pref-text">
+        <div class="pref-label"><span>${esc(label)}</span>${tag ? `<span class="pref-tag">${esc(tag)}</span>` : ''}</div>
+        <span class="pref-desc">${esc(desc)}${extra ? ` ${esc(extra)}` : ''}</span>
+      </div>
+      <button type="button" class="toggle" role="switch" aria-checked="${checked ? 'true' : 'false'}"
+        data-action="toggle-setting" data-setting="${key}" aria-label="Toggle ${esc(label)}"
+        ${disabled || pendingKey === key ? 'disabled' : ''}>
+        <span class="toggle-thumb"></span>
+      </button>
+    </div>`;
+
+  return `
+    <div class="island-head">
+      <p class="eyebrow"><span class="eyebrow-star" aria-hidden="true">✦</span> Control room</p>
+      <h2 id="islandHeading">More Settings &amp; Permissions</h2>
+      <p class="island-lede">Site access is optional and only used to click through a claim on that storefront. Scanning uses public data feeds and never needs these permissions.</p>
+    </div>
+    <div class="settings-body">
+      <section class="settings-section" aria-label="Storefront site access">
+        <div class="section-head">
+          <div>
+            <h3>Storefront site access</h3>
+            <p>Allow only the stores you want GiftDrop to help claim from. You can revoke access at any time in Chrome's extension settings.</p>
+          </div>
+          ${anyMissing ? `<button type="button" class="mini-btn" data-action="request-all-access">${ICON.lock}<span>Allow all</span></button>` : ''}
+        </div>
+        <div class="origin-list">${originRows}</div>
+      </section>
+      <section class="settings-section" aria-label="Behavior">
+        <div class="section-head">
+          <div>
+            <h3>Behavior</h3>
+            <p>Fine-tune notifications, catalog scope and the sample library.</p>
+          </div>
+        </div>
+        <div class="pref-list">
+          ${prefRow('notifications', 'Desktop notifications', 'Show a Chrome notification when a claim finishes. Blocked items always wait for you in the dashboard.', settings.notifications)}
+          ${prefRow('includeDlc', 'Include DLC & add-ons', 'Also scan temporary 100% off DLC and add-ons. Leave off to see base games only.', settings.includeDlc)}
+          ${prefRow('demoMode', 'Demo mode (sample library)', 'Preview nine original sample games with simulated claims. Demo cards never mix with live drops.', settings.demoMode, {
+            tag: 'Demo',
+            disabled: scanner.isScanning,
+            extra: scanner.isScanning ? 'Locked while a scan is running.' : '',
+          })}
+        </div>
+      </section>
+      <section class="settings-section" aria-label="Privacy and safety">
+        <div class="privacy-note">
+          ${ICON.shieldCheck}
+          <span>GiftDrop is serverless and local-first. Login dots come from Chrome's own cookie jar, and cookie values or credentials are never stored or sent anywhere. Claim steps only confirm an order when the page shows a $0.00 total.</span>
+        </div>
+      </section>
+      <div class="island-actions island-actions--end">
+        <button type="button" class="btn btn--ghost" data-action="close-island">Done</button>
+      </div>
+    </div>`;
+}
+
+function refreshIsland() {
+  if (!island || !island.isOpen()) return;
+  const kind = island.getKind();
+  if (kind === 'game') {
+    const game = findGame(ui.openGameId);
+    if (!game || !isVisibleGame(game, Date.now())) {
+      ui.openGameId = null;
+      const title = game?.title;
+      island.close('unavailable');
+      if (title) {
+        window.setTimeout(() => toast(`${title} is no longer in orbit.`, { tone: 'info' }), 60);
+      }
+      return;
+    }
+    island.setContent(gameIslandHtml(game), { labelledBy: 'islandHeading', className: '' });
+  } else if (kind === 'settings') {
+    island.setContent(settingsIslandHtml(), { labelledBy: 'islandHeading', className: 'island--settings' });
+  }
+}
+
+function openGameIsland(game) {
+  if (!game || !isVisibleGame(game)) return;
+  ui.openGameId = game.id;
+  island.open({ kind: 'game', html: gameIslandHtml(game), className: '', labelledBy: 'islandHeading' });
+}
+
+function openSettingsIsland() {
+  ui.openGameId = null;
+  island.open({ kind: 'settings', html: settingsIslandHtml(), className: 'island--settings', labelledBy: 'islandHeading' });
+}
+
+// ---------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------
+
+async function refreshPermissions() {
+  const resp = await send('GET_PERMISSIONS');
+  if (resp && resp.ok && resp.permissions) {
+    state.permissions = resp.permissions;
+    renderAll();
+  }
+}
+
+/**
+ * Ask Chrome for optional host permissions. Must be invoked synchronously from
+ * a click handler (no awaits before chrome.permissions.request is called).
+ */
+async function requestOriginsNow(origins) {
+  const list = Array.from(new Set((Array.isArray(origins) ? origins : []).filter(Boolean)));
+  if (!list.length) return true;
+  if (!chrome?.permissions?.request) {
+    toast('Chrome permissions are not available in this window.', { tone: 'error' });
+    return false;
+  }
+  try {
+    return await chrome.permissions.request({ origins: list });
+  } catch (error) {
+    const raw = String(error && error.message ? error.message : error || '');
+    const gesture = /user gesture/i.test(raw);
+    toast(
+      gesture
+        ? 'Chrome needs a fresh click to ask for site access. Please click Allow again.'
+        : 'Chrome could not open the permission prompt. Try again from More Settings & Permissions.',
+      { tone: 'warning', duration: 5600 },
+    );
+    return false;
+  }
+}
+
+async function handlePermissionAction(platformId) {
+  if (!PLATFORMS[platformId]) return;
+  const missing = missingOriginsFor(platformId);
+  if (!missing.length) {
+    await refreshPermissions();
+    toast(`Site access is already allowed for ${PLATFORMS[platformId].name}.`, { tone: 'info' });
+    return;
+  }
+  const granted = await requestOriginsNow(missing);
+  if (granted) {
+    await refreshPermissions();
+    toast(`Site access allowed for ${PLATFORMS[platformId].name}. Claims can run there now.`, { tone: 'success', duration: 4600 });
+  } else {
+    toast(`Site access was not granted for ${PLATFORMS[platformId].name}. You can allow it later in More Settings.`, { tone: 'warning', duration: 5200 });
+  }
+}
+
+async function handleAllowAllPermissions() {
+  const origins = [];
+  for (const id of PLATFORM_ORDER) origins.push(...missingOriginsFor(id));
+  if (!origins.length) {
+    await refreshPermissions();
+    toast('Every storefront already has site access.', { tone: 'info' });
+    return;
+  }
+  const granted = await requestOriginsNow(origins);
+  if (granted) {
+    await refreshPermissions();
+    toast('Storefront site access granted. GiftDrop can run claim steps now.', { tone: 'success', duration: 4600 });
+  } else {
+    toast('Site access was not granted. You can allow stores one at a time whenever you need them.', { tone: 'warning', duration: 5200 });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Actions — scan, platforms, settings
+// ---------------------------------------------------------------------------
+
+async function handleScanNow() {
+  if (ui.scanRequest) return;
+  ui.scanRequest = true;
+  renderHeader();
+  renderLibrary();
+  renderScannerPanel();
+
+  const resp = await send('SCAN_NOW');
+  ui.scanRequest = false;
+
+  if (!resp.ok) {
+    if (resp.error === 'scan_in_progress' || resp.code === 'scan_in_progress' || resp.status === 'scanning') {
+      toast('A scan is already running. Give it a moment to finish.', { tone: 'info' });
+    } else {
+      toast(resp.message || 'The scan could not start.', { tone: 'error', duration: 5600 });
+    }
+  } else if (resp.status === 'success') {
+    const count = visibleGames().length;
+    toast(
+      resp.mode === 'demo'
+        ? `Demo library refreshed — ${count} sample ${count === 1 ? 'drop' : 'drops'} in orbit.`
+        : `Scan complete — ${count} ${count === 1 ? 'drop' : 'drops'} in orbit.`,
+      { tone: 'success', duration: 4400 },
+    );
+  } else if (resp.status === 'partial') {
+    toast('Scan finished — some feeds were unavailable. Cached cards were kept.', { tone: 'warning', duration: 5400 });
+  } else {
+    toast('The scan could not reach the feeds. Cached cards were kept.', { tone: 'error', duration: 5600 });
+  }
+
+  renderHeader();
+  renderLibrary();
+  renderScannerPanel();
+}
+
+async function handleTogglePlatform(platformId) {
+  if (!PLATFORMS[platformId] || ui.platformPending) return;
+  const platforms = getPlatforms();
+  const next = !platforms[platformId]?.enabled;
+  const meta = PLATFORMS[platformId];
+  ui.platformPending = platformId;
+  renderPlatformsPanel();
+
+  const resp = await send('UPDATE_PLATFORMS', { [platformId]: { enabled: next } });
+  ui.platformPending = null;
+
+  if (!resp.ok) {
+    renderPlatformsPanel();
+    toast(resp.message || `Could not update ${meta.name}.`, { tone: 'error' });
+    return;
+  }
+  renderPlatformsPanel();
+
+  if (next) {
+    if (resp.scanTriggered) toast(`${meta.name} is on — scanning for new drops now.`, { tone: 'info', duration: 4200 });
+    else if (Array.isArray(resp.newlyEnabled) && resp.newlyEnabled.length) toast(`${meta.name} is on. Scanning next.`, { tone: 'info' });
+  } else {
+    toast(`${meta.name} is off — hidden from the library, with its queued auto-claims stopped.`, { tone: 'info', duration: 4400 });
+  }
+}
+
+async function handleToggleSetting(key, actionEl) {
+  if (!TOGGLE_SETTINGS.has(key)) return;
+  if (ui.settingPending) return;
+  if (key === 'demoMode' && getScanner().isScanning) {
+    toast('Wait for the current scan to finish before switching between demo and live libraries.', { tone: 'warning', duration: 4800 });
+    return;
+  }
+  const settings = getSettings();
+  const value = !Boolean(settings[key]);
+  ui.settingPending = key;
+  if (actionEl instanceof HTMLButtonElement) actionEl.disabled = true;
+
+  const resp = await send('UPDATE_SETTINGS', { [key]: value });
+  ui.settingPending = null;
+  renderScannerPanel();
+  refreshIsland();
+
+  if (!resp.ok) {
+    const button = actionEl instanceof HTMLButtonElement && actionEl.isConnected ? actionEl : null;
+    if (button) button.disabled = false;
+    if (key === 'demoMode' && resp.error === 'scan_in_progress') refreshIsland();
+    toast(resp.message || 'Could not update that setting.', { tone: resp.error === 'scan_in_progress' ? 'warning' : 'error', duration: 5000 });
+    return;
+  }
+
+  if (key === 'demoMode') {
+    toast(
+      value
+        ? 'Demo mode is on — showing the original sample library only. Claims are simulated.'
+        : 'Live mode restored — only real storefront drops are shown.',
+      { tone: 'info', duration: 4800 },
+    );
+  } else if (key === 'autoClaim') {
+    toast(
+      value
+        ? 'Auto-Claim is armed. Available drops run one at a time in the background.'
+        : 'Auto-Claim is off. Pending automatic work was cleared.',
+      { tone: 'info', duration: 4600 },
+    );
+  } else if (key === 'autoScan') {
+    toast(value ? `Auto-Scan is on — every ${settings.scanIntervalHours}h.` : 'Auto-Scan is off. You can still scan manually.', { tone: 'info' });
+  } else if (key === 'includeDlc') {
+    toast(value ? 'DLC & add-ons will be included in the next scan.' : 'DLC & add-ons are excluded from scans.', { tone: 'info' });
+  } else if (key === 'notifications') {
+    toast(value ? 'Desktop notifications are on.' : 'Desktop notifications are off.', { tone: 'info' });
+  }
+}
+
+async function handleSetInterval(hours) {
+  if (!SCAN_INTERVALS.includes(hours)) return;
+  const settings = getSettings();
+  if (settings.scanIntervalHours === hours) return;
+  const resp = await send('UPDATE_SETTINGS', { scanIntervalHours: hours });
+  if (!resp.ok) {
+    toast(resp.message || 'Could not change the scan interval.', { tone: 'error' });
+    return;
+  }
+  if (settings.autoScan) {
+    toast(`Auto-Scan interval set to every ${hours} hour${hours > 1 ? 's' : ''}.`, { tone: 'info' });
+  }
+}
+
+async function handleSetRunMode(mode) {
+  if (mode !== 'browser_startup' && mode !== 'on_open') return;
+  const settings = getSettings();
+  if (settings.runMode === mode) return;
+  const resp = await send('UPDATE_SETTINGS', { runMode: mode });
+  if (!resp.ok) {
+    toast(resp.message || 'Could not change Run Mode.', { tone: 'error' });
+    return;
+  }
+  toast(
+    mode === 'browser_startup'
+      ? 'Run Mode set to browser startup. Auto-Scan checks feeds whenever Chrome starts.'
+      : 'Run Mode set to dashboard open. Auto-Scan checks feeds whenever you open GiftDrop.',
+    { tone: 'info', duration: 4400 },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Actions — profile
+// ---------------------------------------------------------------------------
+
+async function saveProfile() {
+  if (ui.profileSaving) return;
+  const input = document.getElementById('profileNameInput');
+  if (!(input instanceof HTMLInputElement)) return;
+  const name = cleanDisplayName(input.value);
+  if (!name) {
+    toast('Display name cannot be empty.', { tone: 'warning' });
+    input.focus();
+    return;
+  }
+  const current = getProfile();
+  if (name === current.displayName) {
+    ui.profileEditing = false;
+    renderProfilePanel();
+    return;
+  }
+
+  ui.profileSaving = true;
+  const form = document.getElementById('profileForm');
+  if (form) {
+    for (const button of form.querySelectorAll('button')) button.disabled = true;
+  }
+  const resp = await send('UPDATE_PROFILE', { displayName: name });
+  ui.profileSaving = false;
+
+  if (!resp.ok) {
+    if (form) {
+      for (const button of form.querySelectorAll('button')) button.disabled = false;
+    }
+    toast(resp.message || 'Could not update your display name.', { tone: 'error' });
+    return;
+  }
+  ui.profileEditing = false;
+  state.userProfile = { ...getProfile(), displayName: name, source: 'custom', updatedAt: Date.now() };
+  renderProfilePanel();
+  toast('Display name updated.', { tone: 'success' });
+}
+
+async function resetProfileToChrome() {
+  if (ui.profileSaving) return;
+  ui.profileSaving = true;
+  const resp = await send('UPDATE_PROFILE', { resetToChrome: true });
+  ui.profileSaving = false;
+  if (!resp.ok) {
+    toast(resp.message || 'Could not reset the profile.', { tone: 'error' });
+    return;
+  }
+  ui.profileEditing = false;
+  const snapshot = await send('GET_STATE');
+  if (snapshot && snapshot.ok) applyStateResponse(snapshot);
+  renderAll();
+  toast(
+    resp.source === 'chrome' ? 'Using your Chrome profile again.' : 'Reset to the local guest profile.',
+    { tone: 'info' },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Actions — claims, skip, restore
+// ---------------------------------------------------------------------------
+
+async function handleClaimAction(action, gameId) {
+  const game = findGame(gameId);
+  if (!game) {
+    toast('That game is no longer in your library.', { tone: 'warning' });
+    refreshIsland();
+    return;
+  }
+  const isResume = action === 'resume-claim';
+  const title = game.title;
+  let origins = [];
+  if (!game.demo) {
+    const link = game.claimUrl || game.storeUrl || '';
+    // External giveaway pages never run our engine, so don't ask for storefront
+    // access up front — the background will mark them as external_page.
+    if (isAllowedClaimUrl(game.platform, link)) origins = missingOriginsFor(game.platform);
+  }
+
+  ui.claimPending = gameId;
+  refreshIsland();
+
+  if (origins.length) {
+    const granted = await requestOriginsNow(origins);
+    if (!granted) {
+      ui.claimPending = null;
+      refreshIsland();
+      toast('Site access was not granted, so the claim did not start. Allow it in More Settings & Permissions, or try again.', { tone: 'warning', duration: 5600 });
+      return;
+    }
+    await refreshPermissions();
+  }
+
+  let resp = await send(isResume ? 'RESUME_CLAIM' : 'CLAIM_GAME', { gameId });
+  if (!resp.ok && resp.error === 'permission_required' && Array.isArray(resp.origins) && resp.origins.length) {
+    const granted = await requestOriginsNow(resp.origins);
+    if (granted) {
+      await refreshPermissions();
+      ui.claimPending = gameId;
+      resp = await send(isResume ? 'RESUME_CLAIM' : 'CLAIM_GAME', { gameId });
+    }
+  }
+  ui.claimPending = null;
+
+  if (!resp.ok) {
+    toast(resp.message || 'The claim could not start.', {
+      tone: resp.error === 'claim_in_progress' || resp.error === 'platform_disabled' ? 'warning' : 'error',
+      duration: 5200,
+    });
+    refreshIsland();
+    return;
+  }
+
+  if (resp.alreadyRunning) {
+    refreshIsland();
+    return;
+  }
+  if (game.demo) {
+    toast(`Simulating a claim for ${title} in demo mode…`, { tone: 'info', duration: 3600 });
+  } else if (resp.resumed) {
+    toast(`Rechecking ${title} in the storefront tab…`, { tone: 'info', duration: 4200 });
+  } else {
+    toast(`Claiming ${title} — follow along in the storefront tab.`, { tone: 'info', duration: 4400 });
+  }
+  refreshIsland();
+  window.setTimeout(() => refreshIsland(), 140);
+}
+
+async function handleGameSkipOrRestore(action, gameId) {
+  const game = findGame(gameId);
+  if (!game) {
+    toast('That game is no longer in your library.', { tone: 'warning' });
+    refreshIsland();
+    return;
+  }
+  const title = game.title;
+  const resp = await send(action === 'skip-game' ? 'SKIP_GAME' : 'RESTORE_GAME', { gameId });
+  if (!resp.ok) {
+    toast(resp.message || 'Could not update that game.', {
+      tone: resp.error === 'claim_in_progress' ? 'warning' : 'error',
+      duration: 4800,
+    });
+    return;
+  }
+  toast(
+    action === 'skip-game'
+      ? `${title} skipped. Restore it from the card any time before it expires.`
+      : `${title} is available again.`,
+    { tone: action === 'skip-game' ? 'info' : 'success', duration: 3800 },
+  );
+  refreshIsland();
+  window.setTimeout(() => refreshIsland(), 120);
+}
+
+// ---------------------------------------------------------------------------
+// State loading & synchronisation
+// ---------------------------------------------------------------------------
+
+function applyStateResponse(resp) {
+  if (!resp || !resp.ok) return;
+  if (resp.userProfile) state.userProfile = sanitizeProfile(resp.userProfile);
+  if (resp.settings) state.settings = sanitizeSettings(resp.settings);
+  if (resp.platforms) state.platforms = sanitizePlatforms(resp.platforms);
+  if (Array.isArray(resp.games)) state.games = resp.games;
+  if (Array.isArray(resp.history)) state.history = resp.history;
+  if (resp.scannerState) state.scannerState = sanitizeScannerState(resp.scannerState);
+  if (resp.claimQueue) state.claimQueue = sanitizeClaimQueue(resp.claimQueue);
+  if (resp.auth && typeof resp.auth === 'object') {
+    state.auth = resp.auth;
+    state.authLoaded = true;
+  }
+  if (resp.permissions && typeof resp.permissions === 'object') state.permissions = resp.permissions;
+}
+
+function renderLoadingState(message, sub = '') {
+  els.gameGrid.hidden = true;
+  els.emptyState.hidden = false;
+  els.emptyState.className = 'empty-state';
+  els.emptyState.innerHTML = `<div class="empty-visual" aria-hidden="true"><div class="empty-glow"></div><div class="empty-ring"></div><div class="empty-planet"></div><div class="empty-moon"></div></div><h3>${esc(message)}</h3>${sub ? `<p>${esc(sub)}</p>` : ''}`;
+}
+
+function renderAll({ profile = true } = {}) {
+  renderHeader();
+  renderLibrary();
+  if (profile && !ui.profileEditing) renderProfilePanel();
+  renderPlatformsPanel();
+  renderScannerPanel();
+  refreshIsland();
+}
+
+async function loadState() {
+  if (!state.loaded) {
+    els.headerStatus.className = 'header-status header-status--scanning';
+    els.headerStatus.innerHTML = '<span class="status-orb status-orb--scanning"></span><span class="header-status-text">Waking up GiftDrop…</span>';
+  }
+  const resp = await send('GET_STATE');
+  if (!resp.ok) {
+    ui.loadError = resp.message || 'Could not load your library.';
+    els.app.setAttribute('aria-busy', 'false');
+    els.headerStatus.className = 'header-status header-status--error';
+    els.headerStatus.innerHTML = `<span class="status-orb status-orb--error"></span><span class="header-status-text">Could not load your library</span>`;
+    renderLoadingState('GiftDrop could not reach its background worker.', ui.loadError);
+    toast(ui.loadError, { tone: 'error', duration: 6500 });
+    return false;
+  }
+  delete ui.loadError;
+  applyStateResponse(resp);
+  state.loaded = true;
+  state.authLoaded = true;
+  els.app.setAttribute('aria-busy', 'false');
+  renderAll();
+  lastAuthAt = Date.now();
+
+  // Let the service worker know the dashboard is open (Run Mode: on_open).
+  send('DASHBOARD_OPENED').then((opened) => {
+    if (opened && opened.ok && opened.willScan) {
+      // The scanner flips isScanning in storage and broadcasts scan_started;
+      // re-render the header right away for a snappy hand-off.
+      window.setTimeout(() => {
+        if (isScanningVisual()) {
+          renderHeader();
+          renderLibrary();
+          renderScannerPanel();
+        }
+      }, 220);
+    }
+  }).catch(() => {});
+  return true;
+}
+
+function handleStorageChanges(changes, areaName) {
+  if (areaName && areaName !== 'local') return;
+  let touched = false;
+  let gamesOrQueue = false;
+  if (Object.prototype.hasOwnProperty.call(changes, 'userProfile')) {
+    state.userProfile = sanitizeProfile(changes.userProfile.newValue);
+    touched = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(changes, 'settings')) {
+    state.settings = sanitizeSettings(changes.settings.newValue);
+    touched = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(changes, 'platforms')) {
+    state.platforms = sanitizePlatforms(changes.platforms.newValue);
+    touched = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(changes, 'games')) {
+    state.games = Array.isArray(changes.games.newValue) ? changes.games.newValue : [];
+    touched = true;
+    gamesOrQueue = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(changes, 'history')) {
+    state.history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
+    touched = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(changes, 'scannerState')) {
+    state.scannerState = sanitizeScannerState(changes.scannerState.newValue);
+    touched = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(changes, 'claimQueue')) {
+    state.claimQueue = sanitizeClaimQueue(changes.claimQueue.newValue);
+    touched = true;
+    gamesOrQueue = true;
+  }
+  if (!touched) return;
+
+  // While the user is editing their profile form, don't yank the input out
+  // from under them because an unrelated storage key changed.
+  renderAll({ profile: !ui.profileEditing });
+
+  if (gamesOrQueue) {
+    const scanner = getScanner();
+    if (scanner.isScanning && !ui.scanRequest) {
+      // A background scan started; make sure the scan UI is visible promptly.
+      els.scanBeam.hidden = false;
+    }
+  }
+}
+
+async function refreshAuth(force = false) {
+  if (authRefreshing) return;
+  const now = Date.now();
+  if (!force && now - lastAuthAt < 12000) return;
+  authRefreshing = true;
+  lastAuthAt = now;
+  const ids = PLATFORM_ORDER.filter((id) => getPlatforms()[id]?.enabled);
+  const resp = await send('CHECK_AUTH', { platforms: ids.length ? ids : PLATFORM_ORDER });
+  authRefreshing = false;
+  if (resp && resp.ok && resp.auth) {
+    state.auth = { ...state.auth, ...resp.auth };
+    state.authLoaded = true;
+    renderPlatformsPanel();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Background broadcasts (toasts for lifecycle events that aren't a reply)
+// ---------------------------------------------------------------------------
+
+const AUTO_SCAN_TRIGGERS = new Set(['alarm', 'startup', 'browser_startup', 'on_open']);
+
+function handleBroadcast(message) {
+  if (!message || message.type !== 'GD_BROADCAST') return;
+  const event = message.event;
+  const payload = message.payload || {};
+
+  switch (event) {
+    case 'claim_started': {
+      if (payload.trigger === 'auto' && payload.title && !payload.resumed) {
+        toast(
+          payload.demo
+            ? `Auto-Claim is simulating ${payload.title} in demo mode…`
+            : `Auto-Claim started for ${payload.title}.`,
+          { tone: 'info', duration: 3600 },
+        );
+      }
+      break;
+    }
+    case 'claim_success': {
+      const title = payload.title || 'Your game';
+      if (payload.demo) {
+        toast(`${title} claimed in demo mode — simulated, no real store changed.`, { tone: 'success', duration: 4800 });
+      } else if (payload.trigger === 'auto') {
+        toast(`Auto-Claimed ${title}! It's now in your ${platformName(payload.platform)} library.`, { tone: 'success', duration: 5600 });
+      } else {
+        toast(`${title} is in your ${platformName(payload.platform)} library.`, { tone: 'success', duration: 5200 });
+      }
+      // Success is a good moment to re-check sign-in dots.
+      window.setTimeout(() => refreshAuth(true), 600);
+      break;
+    }
+    case 'claim_action_required': {
+      const meta = claimReasonMeta(payload.reason);
+      const who = payload.title ? `${payload.title}: ` : '';
+      toast(`${who}${meta.title}. ${payload.message || meta.detail}`, { tone: 'warning', duration: 6800 });
+      break;
+    }
+    case 'claim_failed': {
+      toast(payload.message || 'The claim could not start.', {
+        tone: payload.reason === 'permission_required' ? 'warning' : 'error',
+        duration: 6200,
+      });
+      break;
+    }
+    case 'claim_tab_closed': {
+      toast(`${payload.title || 'That game'} is available again — its claim tab was closed before the claim finished.`, {
+        tone: 'warning',
+        duration: 5600,
+      });
+      break;
+    }
+    case 'claim_resumed': {
+      if (payload.auto) {
+        toast(`Blocker cleared — Auto-Claim resumed ${payload.title || 'the next drop'}.`, { tone: 'info', duration: 4400 });
+      } else if (payload.source === 'fallback_cleared') {
+        const game = findGame(payload.gameId);
+        toast(`Page cleared — resuming ${game?.title || 'your claim'}.`, { tone: 'info', duration: 4400 });
+      }
+      break;
+    }
+    case 'scan_finished': {
+      if (AUTO_SCAN_TRIGGERS.has(payload.trigger)) {
+        const count = visibleGames().length;
+        if (payload.status === 'success') {
+          toast(
+            payload.mode === 'demo'
+              ? `Scheduled demo refresh finished — ${count} sample ${count === 1 ? 'drop' : 'drops'} in orbit.`
+              : `Scheduled scan finished — ${count} ${count === 1 ? 'drop' : 'drops'} in orbit.`,
+            { tone: 'success', duration: 4200 },
+          );
+        } else if (payload.status === 'partial') {
+          toast('Scheduled scan finished — some feeds were unavailable. Cached cards were kept.', { tone: 'warning', duration: 5400 });
+        } else {
+          toast('Scheduled scan could not reach the feeds. Cached cards were kept.', { tone: 'error', duration: 5400 });
+        }
+      }
+      window.setTimeout(() => refreshAuth(true), 500);
+      window.setTimeout(() => refreshPermissions(), 200);
+      break;
+    }
+    case 'mode_switched': {
+      // Storage listeners already swapped the library; make sure demo/live
+      // transitions repaint from a clean slate.
+      renderAll({ profile: false });
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Click / submit / keyboard delegation
+// ---------------------------------------------------------------------------
+
+function novaCoordinates(event, target) {
+  let x = Number(event.clientX) || 0;
+  let y = Number(event.clientY) || 0;
+  if ((x <= 0 || y <= 0) && target instanceof Element) {
+    const rect = target.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      x = rect.left + rect.width / 2;
+      y = rect.top + rect.height / 2;
+    }
+  }
+  return { x, y };
+}
+
+function onDocumentClick(event) {
+  if (!(event.target instanceof Element)) return;
+  const target = event.target.closest('[data-action]');
+  if (!target) return;
+  if (target.matches(':disabled, [aria-disabled="true"]')) return;
+  const action = target.dataset.action;
+
+  switch (action) {
+    case 'open-game': {
+      const card = target.closest('.game-card');
+      const game = findGame(card?.dataset.gameId);
+      if (game) openGameIsland(game);
+      break;
+    }
+    case 'close-island':
+      island.close('action');
+      break;
+    case 'open-settings':
+      openSettingsIsland();
+      break;
+    case 'scan-now':
+      handleScanNow();
+      break;
+    case 'retry-load':
+      loadState();
+      break;
+    case 'toggle-platform':
+      handleTogglePlatform(target.dataset.platform);
+      break;
+    case 'toggle-setting':
+      handleToggleSetting(target.dataset.setting, target);
+      break;
+    case 'set-interval': {
+      const hours = Number(target.dataset.hours);
+      if (Number.isFinite(hours)) handleSetInterval(hours);
+      break;
+    }
+    case 'set-runmode':
+      handleSetRunMode(target.dataset.mode);
+      break;
+    case 'edit-profile':
+      ui.profileEditing = true;
+      renderProfilePanel();
+      requestAnimationFrame(() => {
+        const input = document.getElementById('profileNameInput');
+        if (input instanceof HTMLInputElement) {
+          input.focus();
+          input.select();
+        }
+      });
+      break;
+    case 'cancel-profile':
+      ui.profileEditing = false;
+      renderProfilePanel();
+      break;
+    case 'reset-profile':
+      resetProfileToChrome();
+      break;
+    case 'claim-game': {
+      const { x, y } = novaCoordinates(event, target);
+      supernovaBurst(x, y, { intensity: 1 });
+      handleClaimAction('claim-game', target.dataset.gameId);
+      break;
+    }
+    case 'resume-claim':
+      handleClaimAction('resume-claim', target.dataset.gameId);
+      break;
+    case 'skip-game':
+      handleGameSkipOrRestore('skip-game', target.dataset.gameId);
+      break;
+    case 'restore-game':
+      handleGameSkipOrRestore('restore-game', target.dataset.gameId);
+      break;
+    case 'request-platform-access':
+      handlePermissionAction(target.dataset.platform);
+      break;
+    case 'request-all-access':
+      handleAllowAllPermissions();
+      break;
+    case 'dismiss-toast':
+      dismissToast(target);
+      break;
+    default:
+      break;
+  }
+}
+
+function onDocumentSubmit(event) {
+  if (event.target instanceof HTMLFormElement && event.target.id === 'profileForm') {
+    event.preventDefault();
+    saveProfile();
+  }
+}
+
+function onDocumentKeydown(event) {
+  const target = event.target;
+  // Keyboard activation for game cards (Enter / Space open details).
+  if (target instanceof Element && !(target instanceof HTMLButtonElement)) {
+    const card = target.closest('.game-card');
+    if (card && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      const game = findGame(card.dataset.gameId);
+      if (game) openGameIsland(game);
+      return;
+    }
+  }
+  // Esc while editing the profile name cancels the inline form.
+  if (event.key === 'Escape' && ui.profileEditing && !island?.isOpen()) {
+    event.preventDefault();
+    ui.profileEditing = false;
+    renderProfilePanel();
+    requestAnimationFrame(() => {
+      els.profilePanel.querySelector('[data-action="edit-profile"]')?.focus();
+    });
+  }
+}
+
+function onImageError(event) {
+  const img = event.target;
+  if (!(img instanceof HTMLImageElement)) return;
+  if (img.dataset.fallback === 'no') {
+    img.dataset.fallback = 'yes';
+    img.src = assetUrl(FALLBACK_COVER_ASSET);
+  }
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== 'visible' || !state.loaded) return;
+  // Chrome suspends service workers freely; a gentle foreground resync keeps
+  // the dashboard honest even if a storage event was missed while hidden.
+  if (Date.now() - lastAuthAt > 60000) {
+    refreshAuth(true);
+    refreshPermissions();
+  }
+}
+
+function bindEvents() {
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('submit', onDocumentSubmit);
+  document.addEventListener('keydown', onDocumentKeydown);
+  document.addEventListener('error', onImageError, true);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  if (chrome?.storage?.onChanged) {
+    chrome.storage.onChanged.addListener(handleStorageChanges);
+  }
+  if (chrome?.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (!message || message.type !== 'GD_BROADCAST') return false;
+      handleBroadcast(message);
+      return false;
+    });
+  }
+  // Keep header/sidebar timestamps honest if the machine sleeps or wakes.
+  window.addEventListener('focus', () => {
+    if (!state.loaded) return;
+    renderHeader();
+    renderScannerPanel();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Timers
+// ---------------------------------------------------------------------------
+
+let slowTickId = 0;
+let queueTickId = 0;
+
+function startTimers() {
+  if (slowTickId) window.clearInterval(slowTickId);
+  if (queueTickId) window.clearInterval(queueTickId);
+
+  // Every 30s: refresh relative timestamps, countdowns and auto-hide expired
+  // cards. Countdowns still change at most once a minute, as specified.
+  slowTickId = window.setInterval(() => {
+    if (!state.loaded) return;
+    renderHeader();
+    renderLibrary();
+    if (island?.isOpen() && island.getKind() === 'game') refreshIsland();
+    const active = document.activeElement;
+    const scannerBusy = active instanceof Node && els.scannerPanel.contains(active);
+    if (!scannerBusy) renderScannerPanel();
+    if (state.settings && ui.lastDemoMode !== getSettings().demoMode) {
+      ui.lastDemoMode = getSettings().demoMode;
+      refreshPermissions();
+    }
+  }, 30000);
+
+  // Every second: live countdown on queued auto-claims.
+  queueTickId = window.setInterval(() => {
+    if (!state.loaded) return;
+    const settings = getSettings();
+    const queue = getQueue();
+    if (!settings.autoClaim || queue.active || !queue.pending.length) return;
+    const now = Date.now();
+    const seconds = Math.max(1, Math.ceil(((Number(queue.nextRunAt) || now) - now) / 1000));
+    const nextEl = els.scannerPanel.querySelector('[data-queue-next]');
+    if (nextEl) nextEl.textContent = `Next in ~${seconds}s`;
+    const hintEl = els.scannerPanel.querySelector('[data-auto-hint]');
+    if (hintEl && hintEl.classList.contains('setting-hint--armed')) {
+      hintEl.textContent = `Next claim in ~${seconds}s · ${queue.pending.length} queued`;
+    }
+  }, 1000);
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+
+function boot() {
+  initEffects();
+  island = createIsland({
+    backdrop: els.islandBackdrop,
+    island: els.island,
+    appShell: els.app,
+    onClose: () => {
+      ui.openGameId = null;
+    },
+  });
+  bindEvents();
+  startTimers();
+  els.app.setAttribute('aria-busy', 'true');
+  loadState();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot, { once: true });
+} else {
+  boot();
+}
+
+
+
