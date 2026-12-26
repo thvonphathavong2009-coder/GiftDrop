@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "GiftDrop",
+  "short_name": "GiftDrop",
+  "version": "1.0.1",
+  "description": "A polished desktop dashboard that finds temporarily 100% off paid games across Epic Games, Steam, Xbox and GOG — then helps you claim them.",
+  "minimum_chrome_version": "109",
+  "icons": {
+    "16": "assets/icons/icon16.png",
+    "48": "assets/icons/icon48.png",
+    "128": "assets/icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open GiftDrop",
+    "default_icon": {
+      "16": "assets/icons/icon16.png",
+      "48": "assets/icons/icon48.png",
+      "128": "assets/icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs",
+    "cookies",
+    "notifications",
+    "identity",
+    "identity.email",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://store-site-backend-static-ipv4.ak.epicgames.com/*",
+    "https://store.steampowered.com/*",
+    "https://sections.gog.com/*",
+    "https://catalog.gog.com/*",
+    "https://api.gog.com/*",
+    "https://www.gamerpower.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://store.epicgames.com/*",
+    "https://www.epicgames.com/*",
+    "https://www.gog.com/*",
+    "https://www.microsoft.com/*",
+    "https://www.xbox.com/*",
+    "https://apps.microsoft.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

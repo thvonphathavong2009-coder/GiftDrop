@@ -1,0 +1,634 @@
+/* ==========================================================================
+   GiftDrop — motion.css
+   Galaxy twinkle, spring buttons, rAF proximity border glow, Liquid Glass
+   Dynamic Island transitions and the Mini Supernova claim burst.
+
+   GPU discipline: animations and transitions touch transform / opacity only
+   (colour & shadow fades are kept to small interactive surfaces).
+   ========================================================================== */
+
+:root {
+  --spring: 460ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  --spring-fast: 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  --pop: 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --------------------------------------------------------------------------
+   Galaxy ambience
+   -------------------------------------------------------------------------- */
+
+.nebula-a {
+  animation: nebulaDriftA 26s ease-in-out infinite alternate;
+}
+.nebula-b {
+  animation: nebulaDriftB 32s ease-in-out infinite alternate;
+}
+.nebula-c {
+  animation: nebulaDriftC 38s ease-in-out infinite alternate;
+}
+
+@keyframes nebulaDriftA {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(4vw, 3vh, 0) scale(1.08); }
+}
+@keyframes nebulaDriftB {
+  from { transform: translate3d(0, 0, 0) scale(1.04); }
+  to { transform: translate3d(-3vw, 4vh, 0) scale(0.95); }
+}
+@keyframes nebulaDriftC {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-4vw, -2vh, 0) scale(1.1); }
+}
+
+@keyframes starTwinkle {
+  0% {
+    opacity: calc(var(--o, 0.6) * 0.18);
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: var(--o, 0.6);
+    transform: scale(1.16);
+  }
+}
+
+.star-sparkle {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 9px 2px rgba(233, 213, 255, 0.8);
+  opacity: 0.75;
+  will-change: transform, opacity;
+  animation: sparkleTwinkle var(--dur, 5s) ease-in-out var(--delay, 0s) infinite alternate;
+}
+
+.star-sparkle::before,
+.star-sparkle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.9), transparent);
+  transform: translate(-50%, -50%);
+}
+
+.star-sparkle::before {
+  width: 19px;
+  height: 1px;
+}
+
+.star-sparkle::after {
+  width: 1px;
+  height: 19px;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.9), transparent);
+}
+
+@keyframes sparkleTwinkle {
+  0% { opacity: 0.12; transform: scale(calc(var(--scale, 0.7) * 0.55)) rotate(0deg); }
+  100% { opacity: 0.8; transform: scale(var(--scale, 0.7)) rotate(18deg); }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes planetFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+/* Scanning beam that sweeps the library while a scan is running. */
+.scan-beam {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.09), transparent 42%);
+}
+
+.scan-beam span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(196, 181, 253, 0.85) 22%, rgba(103, 232, 249, 0.95) 52%, rgba(244, 114, 182, 0.85) 78%, transparent);
+  box-shadow: 0 0 26px 5px rgba(139, 92, 246, 0.6), 0 0 60px 12px rgba(56, 189, 248, 0.18);
+  will-change: transform;
+  animation: scanBeamSweep 2.35s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
+@keyframes scanBeamSweep {
+  0% { transform: translate3d(0, 0, 0); opacity: 0.35; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translate3d(0, var(--scan-travel, 68vh), 0); opacity: 0.35; }
+}
+
+/* Scanning button sheen */
+@keyframes scanButtonSheen {
+  from { transform: translateX(-130%); }
+  to { transform: translateX(130%); }
+}
+
+@keyframes scanningDots {
+  0% { width: 0; }
+  100% { width: 1.25em; }
+}
+
+/* --------------------------------------------------------------------------
+   Uniform spring motion for every button / toggle / clickable card
+   -------------------------------------------------------------------------- */
+
+.btn,
+.icon-btn,
+.link-btn,
+.toggle,
+.scan-button,
+.segment,
+.runmode-btn,
+.more-button,
+.mini-btn,
+.island-close,
+.toast,
+.game-card {
+  transition:
+    transform var(--spring),
+    background-color 220ms ease,
+    border-color 220ms ease,
+    box-shadow 260ms ease,
+    color 220ms ease,
+    opacity 220ms ease,
+    filter 260ms ease;
+}
+
+.toggle-thumb {
+  transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 200ms ease, box-shadow 200ms ease;
+}
+
+.toggle[aria-checked="true"] .toggle-thumb {
+  transform: translateX(19px);
+}
+
+.toggle--sm[aria-checked="true"] .toggle-thumb {
+  transform: translateX(17px);
+}
+
+@media (hover: hover) {
+  .btn:hover:not(:disabled):not(.btn--disabled),
+  .mini-btn:hover:not(:disabled),
+  .icon-btn:hover,
+  .more-button:hover,
+  .scan-button:hover:not(:disabled),
+  .segment:hover,
+  .runmode-btn:hover,
+  .link-btn:hover,
+  .island-close:hover,
+  .toast:hover {
+    transform: translateY(-1.5px);
+  }
+
+  .toggle:hover:not(:disabled) {
+    transform: scale(1.04);
+  }
+
+  .btn--primary:hover:not(:disabled) {
+    box-shadow: 0 20px 42px -14px rgba(34, 197, 94, 0.95), 0 0 26px -8px rgba(52, 211, 153, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  }
+
+  .btn--violet:hover:not(:disabled),
+  .btn--spinner:hover:not(:disabled) {
+    box-shadow: 0 20px 42px -14px rgba(168, 85, 247, 0.95), 0 0 28px -8px rgba(192, 132, 252, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  .btn--ghost:hover:not(:disabled) {
+    transform: translateY(-1.5px);
+  }
+
+  .icon-btn:hover,
+  .island-close:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(221, 214, 254, 0.32);
+  }
+
+  .segment.is-active:hover {
+    color: #fff;
+  }
+
+  .game-card:hover {
+    transform: translateY(-5px) scale(1.012);
+    border-color: rgba(196, 181, 253, 0.28);
+    box-shadow: 0 28px 54px -26px rgba(0, 0, 0, 0.98), 0 0 42px -18px rgba(139, 92, 246, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  }
+
+  .game-card:hover .card-cover {
+    transform: scale(1.06);
+  }
+
+  .game-card:hover .card-open-hint {
+    color: #fff;
+  }
+}
+
+.btn:active:not(:disabled):not(.btn--disabled),
+.mini-btn:active:not(:disabled),
+.icon-btn:active,
+.link-btn:active,
+.more-button:active,
+.scan-button:active:not(:disabled),
+.segment:active,
+.runmode-btn:active,
+.island-close:active,
+.toast:active {
+  transform: scale(0.955);
+}
+
+.toggle:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.game-card:active {
+  transform: scale(0.985);
+}
+
+.game-card .card-cover {
+  transition: transform 800ms cubic-bezier(0.22, 1, 0.36, 1), filter 400ms ease;
+}
+
+.card-open-hint {
+  transition: color 220ms ease, transform var(--spring);
+}
+
+.game-card:hover .card-open-hint svg {
+  transform: translateX(2px);
+}
+
+.card-open-hint svg {
+  transition: transform var(--spring);
+}
+
+.game-card.is-entering {
+  animation: cardEnter 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Proximity Border Glow (rAF driven, writes --glow / --glow-x / --glow-y)
+   -------------------------------------------------------------------------- */
+
+/* Only real controls ever receive .glow-target (set dynamically by effects.js).
+   The outer glass / modal containers (.island, .island-backdrop, dialog
+   wrappers) are never styled here and are stripped if a stale class appears. */
+.glow-target {
+  --glow-x: 0px;
+  --glow-y: 0px;
+  --glow: 0;
+  isolation: isolate;
+}
+
+/* Added by JS only when the control is position:static, so the ::after overlay
+   is anchored to the button itself instead of the nearest positioned ancestor
+   (which was the Liquid Glass modal / glass screen). */
+.glow-target.glow-anchor {
+  position: relative;
+}
+
+.glow-target::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--glow, 0);
+  background:
+    radial-gradient(120px circle at var(--glow-x, 0px) var(--glow-y, 0px), rgba(237, 233, 254, 0.46), rgba(192, 132, 252, 0.2) 36%, rgba(244, 114, 182, 0.07) 56%, transparent 72%);
+  box-shadow:
+    inset 0 0 0 1px rgba(233, 213, 255, 0.65),
+    inset 0 0 24px rgba(168, 85, 247, 0.2);
+  will-change: opacity;
+}
+
+/* The cards already have an ::after ring overlay — keep it and add the glow. */
+.game-card.glow-target::after {
+  background:
+    radial-gradient(150px circle at var(--glow-x, 0px) var(--glow-y, 0px), rgba(237, 233, 254, 0.3), rgba(192, 132, 252, 0.14) 38%, transparent 70%);
+  box-shadow:
+    inset 0 0 0 1px rgba(233, 213, 255, 0.72),
+    inset 0 0 30px rgba(139, 92, 246, 0.2);
+  opacity: var(--glow, 0);
+}
+
+/* Pointer left: hide immediately, with no lingering fade, and keep the
+   coordinates reset until the control is hovered again. */
+.glow-target.is-glow-off::after {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+/* Non-interactive containers can never draw a glow even if a class lingers. */
+.island::after,
+.island-backdrop::after,
+.island-content::after,
+[role="dialog"]::after,
+[aria-modal="true"]::after {
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Liquid Glass Dynamic Island
+   -------------------------------------------------------------------------- */
+
+.island-backdrop {
+  opacity: 0;
+  transition: opacity 300ms ease;
+  will-change: opacity;
+}
+
+.island-backdrop.is-open {
+  opacity: 1;
+}
+
+.island-backdrop.is-closing {
+  opacity: 0;
+  transition-duration: 210ms;
+}
+
+.island {
+  opacity: 0;
+  transform: translate3d(-50%, -45%, 0) scale(0.9);
+  transition:
+    transform 520ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 240ms ease;
+  will-change: transform, opacity;
+}
+
+.island.is-open {
+  opacity: 1;
+  transform: translate3d(-50%, -50%, 0) scale(1);
+}
+
+.island.is-closing {
+  opacity: 0;
+  transform: translate3d(-50%, -48%, 0) scale(0.94);
+  transition:
+    transform 210ms cubic-bezier(0.4, 0, 0.7, 0.2),
+    opacity 190ms ease;
+}
+
+.island.island--bump {
+  animation: islandBump 520ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes islandBump {
+  0% { transform: translate3d(-50%, -50%, 0) scale(1); }
+  40% { transform: translate3d(-50%, -50%, 0) scale(1.018); }
+  100% { transform: translate3d(-50%, -50%, 0) scale(1); }
+}
+
+/* Soft moving refraction highlight on the glass rim. */
+.island::before {
+  background-size: 200% 200%;
+  animation: islandRim 9s linear infinite;
+}
+
+@keyframes islandRim {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+.island-content > * {
+  animation: islandContentIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes islandContentIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Status callouts that appear in place */
+.callout {
+  animation: calloutIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes calloutIn {
+  from { opacity: 0; transform: translateY(5px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   Toast notifications
+   -------------------------------------------------------------------------- */
+
+.toast {
+  animation: toastIn 440ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  will-change: transform, opacity;
+}
+
+.toast.is-leaving {
+  animation: toastOut 220ms ease-in both;
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translate3d(26px, 10px, 0) scale(0.94); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes toastOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(18px, 4px, 0) scale(0.95); }
+}
+
+/* --------------------------------------------------------------------------
+   Mini Supernova Burst — spawned at the Claim click coordinates
+   -------------------------------------------------------------------------- */
+
+.supernova {
+  position: fixed;
+  z-index: 200;
+  left: var(--nova-x, 50vw);
+  top: var(--nova-y, 50vh);
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  contain: layout style;
+}
+
+.supernova-core {
+  position: absolute;
+  left: -20px;
+  top: -20px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #fef9c3 24%, #f0abfc 48%, rgba(192, 132, 252, 0.55) 66%, rgba(139, 92, 246, 0) 78%);
+  box-shadow: 0 0 34px 10px rgba(221, 214, 254, 0.75), 0 0 70px 24px rgba(192, 132, 252, 0.42);
+  will-change: transform, opacity;
+  animation: novaCore 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes novaCore {
+  0% { opacity: 0; transform: scale(0.2); }
+  18% { opacity: 1; transform: scale(1.65); }
+  55% { opacity: 0.9; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(0.35); }
+}
+
+.supernova-ring {
+  position: absolute;
+  left: -18px;
+  top: -18px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(233, 213, 255, 0.95);
+  box-shadow: 0 0 18px rgba(192, 132, 252, 0.75), inset 0 0 14px rgba(244, 114, 182, 0.45);
+  will-change: transform, opacity;
+  animation: novaRing 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.supernova-ring--late {
+  border-color: rgba(103, 232, 249, 0.8);
+  animation-delay: 90ms;
+  animation-duration: 840ms;
+}
+
+@keyframes novaRing {
+  0% { opacity: 0; transform: scale(0.25); }
+  16% { opacity: 1; }
+  100% { opacity: 0; transform: scale(4.6); }
+}
+
+.supernova-ray {
+  position: absolute;
+  left: -1.5px;
+  top: -22px;
+  width: 3px;
+  height: 44px;
+  border-radius: 999px;
+  transform-origin: 50% 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(240, 171, 252, 0.7) 42%, rgba(139, 92, 246, 0));
+  will-change: transform, opacity;
+  animation: novaRay var(--dur, 660ms) cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0ms) both;
+}
+
+@keyframes novaRay {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(var(--angle, 0deg)) scaleY(0.3); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(var(--dx, 0px), var(--dy, 0px), 0) rotate(var(--angle, 0deg)) scaleY(1.25); }
+}
+
+.supernova-particle {
+  position: absolute;
+  left: calc(var(--size, 5px) / -2);
+  top: calc(var(--size, 5px) / -2);
+  width: var(--size, 5px);
+  height: var(--size, 5px);
+  border-radius: 50%;
+  background: var(--color, #fff);
+  box-shadow: 0 0 8px 1px var(--color, #fff);
+  will-change: transform, opacity;
+  animation: novaParticle var(--dur, 760ms) cubic-bezier(0.12, 0.72, 0.25, 1) var(--delay, 0ms) both;
+}
+
+.supernova-particle--star {
+  border-radius: 1px;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+  box-shadow: none;
+}
+
+@keyframes novaParticle {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.4) rotate(0deg); }
+  12% { opacity: 1; }
+  62% { opacity: 0.95; }
+  100% { opacity: 0; transform: translate3d(var(--dx, 40px), var(--dy, -30px), 0) scale(0.25) rotate(var(--spin, 90deg)); }
+}
+
+/* Flash on the claim button itself */
+.btn.is-nova-origin {
+  animation: novaButton 560ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes novaButton {
+  0% { transform: scale(1); }
+  28% { transform: scale(1.07); box-shadow: 0 0 0 6px rgba(221, 214, 254, 0.24), 0 0 42px 8px rgba(192, 132, 252, 0.65); }
+  100% { transform: scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   Reduced motion
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+
+  .star,
+  .nebula,
+  .island::before,
+  .scan-beam span {
+    animation: none !important;
+  }
+
+  .island {
+    transition: opacity 140ms ease !important;
+    transform: translate3d(-50%, -50%, 0) scale(1) !important;
+  }
+
+  .island.is-closing {
+    opacity: 0 !important;
+  }
+
+  .glow-target::after {
+    transition: none !important;
+  }
+
+  .btn,
+  .icon-btn,
+  .link-btn,
+  .toggle,
+  .scan-button,
+  .segment,
+  .runmode-btn,
+  .more-button,
+  .mini-btn,
+  .island-close,
+  .toast,
+  .game-card,
+  .card-cover,
+  .toggle-thumb {
+    transition-duration: 0.01ms !important;
+  }
+
+  .supernova {
+    display: none !important;
+  }
+}

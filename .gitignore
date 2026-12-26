@@ -1,0 +1,32 @@
+# OS and editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Dependencies, build output and caches
+node_modules/
+dist/
+build/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local secrets and environment files (never commit these)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.log
+
+# Local test / packaging artifacts
+test-results/
+playwright-report/
+*.zip
+*.sha256

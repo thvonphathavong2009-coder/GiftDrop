@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>GiftDrop — Free for a moment</title>
+  <link rel="icon" type="image/png" href="../assets/icons/icon48.png" />
+  <link rel="stylesheet" href="styles/theme.css" />
+  <link rel="stylesheet" href="styles/motion.css" />
+</head>
+<body>
+  <!-- Ambient galaxy background -->
+  <div id="galaxy" class="galaxy" aria-hidden="true">
+    <div class="nebula nebula-a"></div>
+    <div class="nebula nebula-b"></div>
+    <div class="nebula nebula-c"></div>
+    <div id="stars" class="stars"></div>
+    <div class="galaxy-vignette"></div>
+    <div class="galaxy-grain"></div>
+  </div>
+
+  <div id="app" class="app-shell" aria-busy="true">
+    <!-- Zones 1–3: brand header + main library -->
+    <section class="stage" aria-label="GiftDrop library">
+      <header class="brand-header">
+        <div class="brand-lockup">
+          <div class="brand-icon-wrap">
+            <img src="../assets/icons/icon128.png" class="brand-icon" alt="" width="48" height="48" />
+          </div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <h1 class="brand-title">GiftDrop</h1>
+              <span class="brand-version">v1.0.1</span>
+            </div>
+            <p class="brand-tagline">Tiny windows to free worlds.</p>
+          </div>
+        </div>
+        <div id="headerStatus" class="header-status" role="status" aria-live="polite"></div>
+      </header>
+
+      <div class="library-head">
+        <div class="library-heading">
+          <p class="eyebrow"><span class="eyebrow-star" aria-hidden="true">✦</span> Tonight's orbit</p>
+          <h2>Free for a moment<span class="gradient-dot">.</span></h2>
+          <p id="librarySubtitle" class="library-subtitle">Temporarily 100% off paid games, gathered from your enabled stores.</p>
+        </div>
+        <div class="library-meta">
+          <span id="modeChip" class="mode-chip" hidden></span>
+          <span class="count-pill" id="countPill"><b id="cardCount">0</b><span id="cardCountLabel">drops in orbit</span></span>
+        </div>
+      </div>
+
+      <div class="library-frame" id="libraryFrame">
+        <div id="scanBeam" class="scan-beam" hidden aria-hidden="true"><span></span></div>
+        <div id="gameGrid" class="game-grid" role="list" aria-label="Free game drops"></div>
+        <div id="emptyState" class="empty-state" hidden></div>
+      </div>
+    </section>
+
+    <!-- Zone 4: control sidebar, chat-panel partitions -->
+    <aside class="sidebar" id="sidebar" aria-label="GiftDrop controls">
+      <div id="profilePanel" class="panel profile-panel"></div>
+      <div id="platformsPanel" class="panel platforms-panel"></div>
+      <div id="scannerPanel" class="panel scanner-panel"></div>
+      <div class="sidebar-foot">
+        <span class="foot-shield" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.4 2.9 8.2 7 10 4.1-1.8 7-5.6 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        </span>
+        <span>Only $0.00 totals are ever confirmed. Passwords and cookies stay on your device.</span>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- Liquid Glass Dynamic Island modal -->
+  <div id="islandBackdrop" class="island-backdrop" hidden></div>
+  <section id="island" class="island" role="dialog" aria-modal="true" aria-labelledby="islandHeading" hidden tabindex="-1"></section>
+
+  <!-- Desktop-only notice for narrow windows -->
+  <div class="desktop-notice" role="note">
+    <img src="../assets/icons/icon128.png" alt="" width="64" height="64" />
+    <h1>GiftDrop is built for a desktop window.</h1>
+    <p>Widen this window to at least 980px to open your galaxy library.</p>
+  </div>
+
+  <noscript>
+    <div class="noscript-card">GiftDrop needs JavaScript enabled to load your library.</div>
+  </noscript>
+
+  <script type="module" src="scripts/app.js"></script>
+</body>
+</html>
